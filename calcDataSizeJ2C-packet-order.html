@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LRCP vs RLCP: where the packets for each discard level sit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+
+:root {
+  color-scheme: light;
+  --page: #f5f4f1;
+  --surface-1: #fcfcfb;
+  --surface-2: #f0efec;
+  --border: #e2e1dc;
+  --grid: #e9e8e4;
+  --axis: #b9b8b2;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #7a7974;
+  --accent: #2a78d6;
+  --code-bg: #f3f2ee;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s5: #e87ba4; --s6: #008300; --s7: #6250d6;
+  --band: rgba(42,120,214,0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #121211; --surface-1: #1a1a19; --surface-2: #242422; --border: #33332f;
+    --grid: #2a2a27; --axis: #5b5a55; --text-primary: #f0efec; --text-secondary: #c3c2b7;
+    --text-muted: #8f8e86; --accent: #3987e5; --code-bg: #20201e;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --band: rgba(57,135,229,0.10);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #121211; --surface-1: #1a1a19; --surface-2: #242422; --border: #33332f;
+  --grid: #2a2a27; --axis: #5b5a55; --text-primary: #f0efec; --text-secondary: #c3c2b7;
+  --text-muted: #8f8e86; --accent: #3987e5; --code-bg: #20201e;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --band: rgba(57,135,229,0.10);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif; }
+code, pre, .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+a { color: var(--accent); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
+header h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.01em; }
+header h1 code { font-weight: 500; overflow-wrap: anywhere; }
+header p { margin: 0; color: var(--text-secondary); max-width: 820px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 20px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end; margin-top: 24px; }
+.ctl { display: flex; flex-direction: column; gap: 4px; }
+.ctl > span { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 500; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--text-secondary); padding: 6px 11px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text-primary); font-weight: 600; }
+select, input[type=number] { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+input[type=number] { width: 78px; }
+.custom { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.chart-head h2 { font-size: 17px; margin: 0; font-weight: 600; }
+.chart-head .sub { color: var(--text-muted); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 4px; font-size: 13px; color: var(--text-secondary); }
+.legend button { font: inherit; display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 2px 0; color: inherit; cursor: pointer; }
+.legend button[aria-pressed="false"] { opacity: 0.38; }
+.legend i { display: inline-block; width: 16px; height: 2px; border-radius: 1px; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tick text, .axis-label { fill: var(--text-muted); font-size: 11px; }
+.endlabel { font-size: 11px; fill: var(--text-secondary); }
+.revnum { font-size: 10px; fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; }
+#tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); padding: 10px 12px; font-size: 12px; min-width: 210px; display: none; z-index: 5; }
+#tip .t-title { font-weight: 600; font-size: 13px; color: var(--text-primary); }
+#tip .t-date { color: var(--text-muted); margin-bottom: 6px; }
+#tip table.tt { border-collapse: collapse; width: auto; font-size: 12px; }
+#tip table.tt th, #tip table.tt td { border: 0; padding: 2px 0 2px 14px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; position: static; background: none; }
+#tip table.tt th:first-child, #tip table.tt td:first-child { padding-left: 0; text-align: left; }
+#tip table.tt th { color: var(--text-muted); font-weight: 500; font-size: 11px; }
+#tip table.tt td.v { color: var(--text-primary); font-weight: 600; }
+#tip table.tt td.n, #tip table.tt td.r { color: var(--text-muted); }
+#tip .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+#tip .row b { font-variant-numeric: tabular-nums; color: var(--text-primary); font-weight: 600; }
+#tip .row span { color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px; }
+#tip .row i { width: 12px; height: 2px; display: inline-block; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+thead th { color: var(--text-muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--surface-1); }
+td { font-variant-numeric: tabular-nums; }
+td.chg { color: var(--text-muted); font-size: 11px; }
+.tbl-scroll { overflow-x: auto; }
+.revs { display: grid; gap: 14px; margin-top: 14px; }
+details.rev { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); }
+details.rev summary { cursor: pointer; list-style: none; padding: 14px 16px; display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: baseline; }
+details.rev summary::-webkit-details-marker { display: none; }
+.badge { font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; text-align: center; padding: 1px 0; }
+.rev-title { font-weight: 600; }
+.rev-meta { color: var(--text-muted); font-size: 12px; text-align: right; }
+.rev-body { padding: 0 16px 16px 62px; color: var(--text-secondary); }
+.rev-body p { margin: 0 0 10px; }
+.rev-body ul { margin: 0 0 10px; padding-left: 18px; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 12px; line-height: 1.5; color: var(--text-primary); margin: 8px 0 0; }
+.btn { font: inherit; font-size: 12px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.note { font-size: 13px; color: var(--text-muted); margin-top: 10px; }
+h2.section { font-size: 19px; margin: 40px 0 0; font-weight: 600; }
+footer { margin-top: 40px; color: var(--text-muted); font-size: 12px; }
+@media (max-width: 720px) { .rev-body { padding-left: 16px; } details.rev summary { grid-template-columns: 30px 1fr; } .rev-meta { grid-column: 2; text-align: left; } }
+
+.panel { margin-top: 22px; }
+.panel:first-of-type { margin-top: 6px; }
+.panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.panel-head h3 { margin: 0; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.panel-head h3 i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.panel-head .desc { color: var(--text-muted); font-size: 13px; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--text-secondary); margin: 6px 0 4px; }
+.stats b { color: var(--text-primary); font-variant-numeric: tabular-nums; font-weight: 600; }
+.strip { position: relative; }
+.strip svg { display: block; width: 100%; height: auto; overflow: visible; }
+.lane-label { font-size: 11px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.lane-label.off { fill: var(--text-muted); }
+.div-label { font-size: 10px; fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; }
+.mark-label { font-size: 11px; fill: var(--text-primary); font-weight: 500; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--text-secondary); margin-top: 14px; }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+.key i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.key i.line { width: 2px; height: 14px; border-radius: 0; }
+.ok { color: var(--s3); font-weight: 600; }
+.bad { color: var(--s2); font-weight: 600; }
+td.l, th.l { text-align: left; }
+tr.sel td { background: var(--band); }
+section.card { position: relative; }
+#tip2 { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); padding: 10px 12px; font-size: 12px; min-width: 210px; display: none; z-index: 5; }
+#tip2 .t-title { font-weight: 600; font-size: 13px; }
+#tip2 .t-date { color: var(--text-muted); margin-bottom: 6px; }
+#tip2 .row { display: flex; gap: 12px; justify-content: space-between; align-items: center; }
+#tip2 .row span { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
+#tip2 .row i { width: 12px; height: 2px; display: inline-block; }
+#tip2 .row b { font-variant-numeric: tabular-nums; }
+.explain p { margin: 0 0 10px; color: var(--text-secondary); max-width: 860px; }
+.explain p:last-child { margin-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>LRCP vs RLCP: where each discard level's packets are</h1>
+  <p>The same image encoded twice by OpenJPEG with identical settings (KDU's layer byte targets, 6 resolutions, 64×64 code-blocks, RGB with the colour transform). Only the packet order differs, so the coded data, and every decode, is identical. Each strip is the file from first byte to last. A packet is drawn on the lane of the resolution it belongs to. Coloured packets are needed for the selected discard level; grey ones are not.</p>
+</header>
+
+<div class="controls">
+  <div class="ctl"><span>Image size</span><div class="seg" id="sizeSeg"></div></div>
+  <div class="ctl"><span>Discard level</span><div class="seg" id="discSeg"></div></div>
+  <div class="ctl"><span>Horizontal scale</span><div class="seg" id="scaleSeg"></div></div>
+</div>
+
+<section class="card">
+  <div class="chart-head">
+    <h2>Packet positions in the file</h2>
+    <span class="sub" id="stripSub"></span>
+  </div>
+  <div id="panels"></div>
+  <div class="key" id="key"></div>
+  <div id="tip" role="status" aria-live="polite"></div>
+</section>
+
+<section class="card">
+  <div class="chart-head">
+    <h2>Bytes needed for an identical decode</h2>
+    <span class="sub">Shortest prefix of the file that decodes exactly like the whole file at each discard level (log scale)</span>
+  </div>
+  <div class="legend" id="legend2"></div>
+  <div id="chart"><div id="tip2" class="tip2"></div></div>
+</section>
+
+<h2 class="section">Table view</h2>
+<section class="card tbl-scroll"><table id="tbl"></table></section>
+
+<h2 class="section">What the picture shows</h2>
+<section class="card explain">
+  <p><b>LRCP (layer → resolution → component).</b> Each quality layer holds a packet for every resolution, so the packets a small decode needs are spread through every layer, all the way to the last one. An identical decode at any discard level needs a prefix that reaches into the final layer: about a third of the file or more, even for the smallest image. Everything grey inside that prefix is downloaded but not used.</p>
+  <p><b>RLCP (resolution → layer → component).</b> All the layers of resolution 0 come first, then all the layers of resolution 1, and so on. The packets a discard level needs are one block at the start of the file, so the shortest prefix is exactly the needed data and nothing else.</p>
+  <p><b>How this was checked.</b> Packet positions were logged by an instrumented build of OpenJPEG while decoding each file, and they account for every byte between the header and the end marker. For each discard level, the prefix shown was decoded with the patched OpenJPEG (<code>-allow-partial</code>) and compared with a decode of the whole file at the same level: every prefix matched exactly, and the prefix one byte shorter never did. The LRCP and RLCP files also decode identically to each other at every level.</p>
+</section>
+
+<footer>Test image: the synthetic mosaic from the quality chart, encoded by OpenJPEG 2.5.4. Generated <span id="gen"></span>.</footer>
+</div>
+
+<script>
+const DATA = {"256":{"size":256,"orders":{"LRCP":{"file_size":24511,"header":155,"tail":2,"packets":[[0,0,0,155,38],[0,0,1,193,34],[0,0,2,227,29],[0,1,0,256,66],[0,1,1,322,20],[0,1,2,342,42],[0,2,0,384,128],[0,2,1,512,1],[0,2,2,513,1],[0,3,0,514,86],[0,3,1,600,1],[0,3,2,601,1],[0,4,0,602,1],[0,4,1,603,1],[0,4,2,604,1],[0,5,0,605,1],[0,5,1,606,1],[0,5,2,607,1],[1,0,0,608,18],[1,0,1,626,10],[1,0,2,636,10],[1,1,0,646,42],[1,1,1,688,36],[1,1,2,724,26],[1,2,0,750,116],[1,2,1,866,68],[1,2,2,934,101],[1,3,0,1035,414],[1,3,1,1449,34],[1,3,2,1483,57],[1,4,0,1540,376],[1,4,1,1916,1],[1,4,2,1917,1],[1,5,0,1918,30],[1,5,1,1948,1],[1,5,2,1949,1],[2,0,0,1950,11],[2,0,1,1961,11],[2,0,2,1972,19],[2,1,0,1991,38],[2,1,1,2029,34],[2,1,2,2063,33],[2,2,0,2096,176],[2,2,1,2272,123],[2,2,2,2395,68],[2,3,0,2463,686],[2,3,1,3149,228],[2,3,2,3377,177],[2,4,0,3554,2008],[2,4,1,5562,116],[2,4,2,5678,147],[2,5,0,5825,2089],[2,5,1,7914,1],[2,5,2,7915,1],[3,0,0,7916,20],[3,0,1,7936,19],[3,0,2,7955,20],[3,1,0,7975,54],[3,1,1,8029,57],[3,1,2,8086,52],[3,2,0,8138,180],[3,2,1,8318,178],[3,2,2,8496,192],[3,3,0,8688,655],[3,3,1,9343,567],[3,3,2,9910,618],[3,4,0,10528,2279],[3,4,1,12807,1351],[3,4,2,14158,1214],[3,5,0,15372,6751],[3,5,1,22123,1176],[3,5,2,23299,1210]],"layers":4,"resolutions":6,"levels":[{"discard":0,"needed":24509,"prefix":24509,"identical":true,"one_less_identical":false},{"discard":1,"needed":13246,"prefix":15372,"identical":true,"one_less_identical":false},{"discard":2,"needed":5750,"prefix":10528,"identical":true,"one_less_identical":false},{"discard":3,"needed":2226,"prefix":8688,"identical":true,"one_less_identical":false},{"discard":4,"needed":894,"prefix":8138,"identical":true,"one_less_identical":false},{"discard":5,"needed":394,"prefix":7975,"identical":true,"one_less_identical":false}]},"RLCP":{"file_size":24511,"header":155,"tail":2,"packets":[[0,0,0,155,38],[0,0,1,193,34],[0,0,2,227,29],[1,0,0,256,18],[1,0,1,274,10],[1,0,2,284,10],[2,0,0,294,11],[2,0,1,305,11],[2,0,2,316,19],[3,0,0,335,20],[3,0,1,355,19],[3,0,2,374,20],[0,1,0,394,66],[0,1,1,460,20],[0,1,2,480,42],[1,1,0,522,42],[1,1,1,564,36],[1,1,2,600,26],[2,1,0,626,38],[2,1,1,664,34],[2,1,2,698,33],[3,1,0,731,54],[3,1,1,785,57],[3,1,2,842,52],[0,2,0,894,128],[0,2,1,1022,1],[0,2,2,1023,1],[1,2,0,1024,116],[1,2,1,1140,68],[1,2,2,1208,101],[2,2,0,1309,176],[2,2,1,1485,123],[2,2,2,1608,68],[3,2,0,1676,180],[3,2,1,1856,178],[3,2,2,2034,192],[0,3,0,2226,86],[0,3,1,2312,1],[0,3,2,2313,1],[1,3,0,2314,414],[1,3,1,2728,34],[1,3,2,2762,57],[2,3,0,2819,686],[2,3,1,3505,228],[2,3,2,3733,177],[3,3,0,3910,655],[3,3,1,4565,567],[3,3,2,5132,618],[0,4,0,5750,1],[0,4,1,5751,1],[0,4,2,5752,1],[1,4,0,5753,376],[1,4,1,6129,1],[1,4,2,6130,1],[2,4,0,6131,2008],[2,4,1,8139,116],[2,4,2,8255,147],[3,4,0,8402,2279],[3,4,1,10681,1351],[3,4,2,12032,1214],[0,5,0,13246,1],[0,5,1,13247,1],[0,5,2,13248,1],[1,5,0,13249,30],[1,5,1,13279,1],[1,5,2,13280,1],[2,5,0,13281,2089],[2,5,1,15370,1],[2,5,2,15371,1],[3,5,0,15372,6751],[3,5,1,22123,1176],[3,5,2,23299,1210]],"layers":4,"resolutions":6,"levels":[{"discard":0,"needed":24509,"prefix":24509,"identical":true,"one_less_identical":false},{"discard":1,"needed":13246,"prefix":13246,"identical":true,"one_less_identical":false},{"discard":2,"needed":5750,"prefix":5750,"identical":true,"one_less_identical":false},{"discard":3,"needed":2226,"prefix":2226,"identical":true,"one_less_identical":false},{"discard":4,"needed":894,"prefix":894,"identical":true,"one_less_identical":false},{"discard":5,"needed":394,"prefix":394,"identical":true,"one_less_identical":false}]}},"same_decode":true},"512":{"size":512,"orders":{"LRCP":{"file_size":98192,"header":155,"tail":2,"packets":[[0,0,0,155,93],[0,0,1,248,50],[0,0,2,298,53],[0,1,0,351,131],[0,1,1,482,1],[0,1,2,483,1],[0,2,0,484,93],[0,2,1,577,1],[0,2,2,578,1],[0,3,0,579,10],[0,3,1,589,1],[0,3,2,590,1],[0,4,0,591,1],[0,4,1,592,1],[0,4,2,593,1],[0,5,0,594,1],[0,5,1,595,1],[0,5,2,596,1],[1,0,0,597,33],[1,0,1,630,57],[1,0,2,687,55],[1,1,0,742,110],[1,1,1,852,67],[1,1,2,919,105],[1,2,0,1024,411],[1,2,1,1435,32],[1,2,2,1467,36],[1,3,0,1503,342],[1,3,1,1845,1],[1,3,2,1846,1],[1,4,0,1847,36],[1,4,1,1883,1],[1,4,2,1884,1],[1,5,0,1885,1],[1,5,1,1886,1],[1,5,2,1887,1],[2,0,0,1888,68],[2,0,1,1956,35],[2,0,2,1991,34],[2,1,0,2025,175],[2,1,1,2200,125],[2,1,2,2325,66],[2,2,0,2391,589],[2,2,1,2980,187],[2,2,2,3167,207],[2,3,0,3374,1659],[2,3,1,5033,93],[2,3,2,5126,128],[2,4,0,5254,1915],[2,4,1,7169,1],[2,4,2,7170,21],[2,5,0,7191,531],[2,5,1,7722,1],[2,5,2,7723,1],[3,0,0,7724,35],[3,0,1,7759,37],[3,0,2,7796,38],[3,1,0,7834,131],[3,1,1,7965,127],[3,1,2,8092,136],[3,2,0,8228,487],[3,2,1,8715,605],[3,2,2,9320,437],[3,3,0,9757,2120],[3,3,1,11877,1328],[3,3,2,13205,789],[3,4,0,13994,6945],[3,4,1,20939,475],[3,4,2,21414,723],[3,5,0,22137,9555],[3,5,1,31692,55],[3,5,2,31747,175],[4,0,0,31922,70],[4,0,1,31992,68],[4,0,2,32060,70],[4,1,0,32130,173],[4,1,1,32303,184],[4,1,2,32487,220],[4,2,0,32707,770],[4,2,1,33477,654],[4,2,2,34131,837],[4,3,0,34968,2769],[4,3,1,37737,2159],[4,3,2,39896,2661],[4,4,0,42557,8149],[4,4,1,50706,7063],[4,4,2,57769,4839],[4,5,0,62608,24249],[4,5,1,86857,8240],[4,5,2,95097,3093]],"layers":5,"resolutions":6,"levels":[{"discard":0,"needed":98190,"prefix":98190,"identical":true,"one_less_identical":false},{"discard":1,"needed":52284,"prefix":62608,"identical":true,"one_less_identical":false},{"discard":2,"needed":22112,"prefix":42557,"identical":true,"one_less_identical":false},{"discard":3,"needed":8050,"prefix":34968,"identical":true,"one_less_identical":false},{"discard":4,"needed":2703,"prefix":32707,"identical":true,"one_less_identical":false},{"discard":5,"needed":951,"prefix":32130,"identical":true,"one_less_identical":false}]},"RLCP":{"file_size":98192,"header":155,"tail":2,"packets":[[0,0,0,155,93],[0,0,1,248,50],[0,0,2,298,53],[1,0,0,351,33],[1,0,1,384,57],[1,0,2,441,55],[2,0,0,496,68],[2,0,1,564,35],[2,0,2,599,34],[3,0,0,633,35],[3,0,1,668,37],[3,0,2,705,38],[4,0,0,743,70],[4,0,1,813,68],[4,0,2,881,70],[0,1,0,951,131],[0,1,1,1082,1],[0,1,2,1083,1],[1,1,0,1084,110],[1,1,1,1194,67],[1,1,2,1261,105],[2,1,0,1366,175],[2,1,1,1541,125],[2,1,2,1666,66],[3,1,0,1732,131],[3,1,1,1863,127],[3,1,2,1990,136],[4,1,0,2126,173],[4,1,1,2299,184],[4,1,2,2483,220],[0,2,0,2703,93],[0,2,1,2796,1],[0,2,2,2797,1],[1,2,0,2798,411],[1,2,1,3209,32],[1,2,2,3241,36],[2,2,0,3277,589],[2,2,1,3866,187],[2,2,2,4053,207],[3,2,0,4260,487],[3,2,1,4747,605],[3,2,2,5352,437],[4,2,0,5789,770],[4,2,1,6559,654],[4,2,2,7213,837],[0,3,0,8050,10],[0,3,1,8060,1],[0,3,2,8061,1],[1,3,0,8062,342],[1,3,1,8404,1],[1,3,2,8405,1],[2,3,0,8406,1659],[2,3,1,10065,93],[2,3,2,10158,128],[3,3,0,10286,2120],[3,3,1,12406,1328],[3,3,2,13734,789],[4,3,0,14523,2769],[4,3,1,17292,2159],[4,3,2,19451,2661],[0,4,0,22112,1],[0,4,1,22113,1],[0,4,2,22114,1],[1,4,0,22115,36],[1,4,1,22151,1],[1,4,2,22152,1],[2,4,0,22153,1915],[2,4,1,24068,1],[2,4,2,24069,21],[3,4,0,24090,6945],[3,4,1,31035,475],[3,4,2,31510,723],[4,4,0,32233,8149],[4,4,1,40382,7063],[4,4,2,47445,4839],[0,5,0,52284,1],[0,5,1,52285,1],[0,5,2,52286,1],[1,5,0,52287,1],[1,5,1,52288,1],[1,5,2,52289,1],[2,5,0,52290,531],[2,5,1,52821,1],[2,5,2,52822,1],[3,5,0,52823,9555],[3,5,1,62378,55],[3,5,2,62433,175],[4,5,0,62608,24249],[4,5,1,86857,8240],[4,5,2,95097,3093]],"layers":5,"resolutions":6,"levels":[{"discard":0,"needed":98190,"prefix":98190,"identical":true,"one_less_identical":false},{"discard":1,"needed":52284,"prefix":52284,"identical":true,"one_less_identical":false},{"discard":2,"needed":22112,"prefix":22112,"identical":true,"one_less_identical":false},{"discard":3,"needed":8050,"prefix":8050,"identical":true,"one_less_identical":false},{"discard":4,"needed":2703,"prefix":2703,"identical":true,"one_less_identical":false},{"discard":5,"needed":951,"prefix":951,"identical":true,"one_less_identical":false}]}},"same_decode":true},"1024":{"size":1024,"orders":{"LRCP":{"file_size":393116,"header":155,"tail":2,"packets":[[0,0,0,155,180],[0,0,1,335,82],[0,0,2,417,149],[0,1,0,566,19],[0,1,1,585,1],[0,1,2,586,1],[0,2,0,587,1],[0,2,1,588,1],[0,2,2,589,1],[0,3,0,590,1],[0,3,1,591,1],[0,3,2,592,1],[0,4,0,593,1],[0,4,1,594,1],[0,4,2,595,1],[0,5,0,596,1],[0,5,1,597,1],[0,5,2,598,1],[1,0,0,599,265],[1,0,1,864,149],[1,0,2,1013,1],[1,1,0,1014,487],[1,1,1,1501,33],[1,1,2,1534,35],[1,2,0,1569,374],[1,2,1,1943,1],[1,2,2,1944,1],[1,3,0,1945,59],[1,3,1,2004,1],[1,3,2,2005,1],[1,4,0,2006,1],[1,4,1,2007,1],[1,4,2,2008,1],[1,5,0,2009,1],[1,5,1,2010,1],[1,5,2,2011,1],[2,0,0,2012,143],[2,0,1,2155,134],[2,0,2,2289,196],[2,1,0,2485,580],[2,1,1,3065,145],[2,1,2,3210,200],[2,2,0,3410,1640],[2,2,1,5050,98],[2,2,2,5148,133],[2,3,0,5281,2042],[2,3,1,7323,1],[2,3,2,7324,1],[2,4,0,7325,588],[2,4,1,7913,1],[2,4,2,7914,1],[2,5,0,7915,12],[2,5,1,7927,1],[2,5,2,7928,1],[3,0,0,7929,134],[3,0,1,8063,135],[3,0,2,8198,133],[3,1,0,8331,490],[3,1,1,8821,560],[3,1,2,9381,435],[3,2,0,9816,1915],[3,2,1,11731,1171],[3,2,2,12902,688],[3,3,0,13590,5985],[3,3,1,19575,412],[3,3,2,19987,618],[3,4,0,20605,9143],[3,4,1,29748,49],[3,4,2,29797,128],[3,5,0,29925,1929],[3,5,1,31854,19],[3,5,2,31873,19],[4,0,0,31892,265],[4,0,1,32157,265],[4,0,2,32422,269],[4,1,0,32691,774],[4,1,1,33465,736],[4,1,2,34201,620],[4,2,0,34821,2725],[4,2,1,37546,2327],[4,2,2,39873,1815],[4,3,0,41688,8354],[4,3,1,50042,6501],[4,3,2,56543,3199],[4,4,0,59742,24915],[4,4,1,84657,4556],[4,4,2,89213,1898],[4,5,0,91111,35183],[4,5,1,126294,961],[4,5,2,127255,373],[5,0,0,127628,272],[5,0,1,127900,272],[5,0,2,128172,270],[5,1,0,128442,787],[5,1,1,129229,775],[5,1,2,130004,906],[5,2,0,130910,3369],[5,2,1,134279,2712],[5,2,2,136991,3257],[5,3,0,140248,10292],[5,3,1,150540,8080],[5,3,2,158620,9209],[5,4,0,167829,30353],[5,4,1,198182,27446],[5,4,2,225628,18706],[5,5,0,244334,103280],[5,5,1,347614,31979],[5,5,2,379593,13521]],"layers":6,"resolutions":6,"levels":[{"discard":0,"needed":393114,"prefix":393114,"identical":true,"one_less_identical":false},{"discard":1,"needed":205830,"prefix":244334,"identical":true,"one_less_identical":false},{"discard":2,"needed":88040,"prefix":167829,"identical":true,"one_less_identical":false},{"discard":3,"needed":33282,"prefix":140248,"identical":true,"one_less_identical":false},{"discard":4,"needed":11053,"prefix":130910,"identical":true,"one_less_identical":false},{"discard":5,"needed":3469,"prefix":128442,"identical":true,"one_less_identical":false}]},"RLCP":{"file_size":393116,"header":155,"tail":2,"packets":[[0,0,0,155,180],[0,0,1,335,82],[0,0,2,417,149],[1,0,0,566,265],[1,0,1,831,149],[1,0,2,980,1],[2,0,0,981,143],[2,0,1,1124,134],[2,0,2,1258,196],[3,0,0,1454,134],[3,0,1,1588,135],[3,0,2,1723,133],[4,0,0,1856,265],[4,0,1,2121,265],[4,0,2,2386,269],[5,0,0,2655,272],[5,0,1,2927,272],[5,0,2,3199,270],[0,1,0,3469,19],[0,1,1,3488,1],[0,1,2,3489,1],[1,1,0,3490,487],[1,1,1,3977,33],[1,1,2,4010,35],[2,1,0,4045,580],[2,1,1,4625,145],[2,1,2,4770,200],[3,1,0,4970,490],[3,1,1,5460,560],[3,1,2,6020,435],[4,1,0,6455,774],[4,1,1,7229,736],[4,1,2,7965,620],[5,1,0,8585,787],[5,1,1,9372,775],[5,1,2,10147,906],[0,2,0,11053,1],[0,2,1,11054,1],[0,2,2,11055,1],[1,2,0,11056,374],[1,2,1,11430,1],[1,2,2,11431,1],[2,2,0,11432,1640],[2,2,1,13072,98],[2,2,2,13170,133],[3,2,0,13303,1915],[3,2,1,15218,1171],[3,2,2,16389,688],[4,2,0,17077,2725],[4,2,1,19802,2327],[4,2,2,22129,1815],[5,2,0,23944,3369],[5,2,1,27313,2712],[5,2,2,30025,3257],[0,3,0,33282,1],[0,3,1,33283,1],[0,3,2,33284,1],[1,3,0,33285,59],[1,3,1,33344,1],[1,3,2,33345,1],[2,3,0,33346,2042],[2,3,1,35388,1],[2,3,2,35389,1],[3,3,0,35390,5985],[3,3,1,41375,412],[3,3,2,41787,618],[4,3,0,42405,8354],[4,3,1,50759,6501],[4,3,2,57260,3199],[5,3,0,60459,10292],[5,3,1,70751,8080],[5,3,2,78831,9209],[0,4,0,88040,1],[0,4,1,88041,1],[0,4,2,88042,1],[1,4,0,88043,1],[1,4,1,88044,1],[1,4,2,88045,1],[2,4,0,88046,588],[2,4,1,88634,1],[2,4,2,88635,1],[3,4,0,88636,9143],[3,4,1,97779,49],[3,4,2,97828,128],[4,4,0,97956,24915],[4,4,1,122871,4556],[4,4,2,127427,1898],[5,4,0,129325,30353],[5,4,1,159678,27446],[5,4,2,187124,18706],[0,5,0,205830,1],[0,5,1,205831,1],[0,5,2,205832,1],[1,5,0,205833,1],[1,5,1,205834,1],[1,5,2,205835,1],[2,5,0,205836,12],[2,5,1,205848,1],[2,5,2,205849,1],[3,5,0,205850,1929],[3,5,1,207779,19],[3,5,2,207798,19],[4,5,0,207817,35183],[4,5,1,243000,961],[4,5,2,243961,373],[5,5,0,244334,103280],[5,5,1,347614,31979],[5,5,2,379593,13521]],"layers":6,"resolutions":6,"levels":[{"discard":0,"needed":393114,"prefix":393114,"identical":true,"one_less_identical":false},{"discard":1,"needed":205830,"prefix":205830,"identical":true,"one_less_identical":false},{"discard":2,"needed":88040,"prefix":88040,"identical":true,"one_less_identical":false},{"discard":3,"needed":33282,"prefix":33282,"identical":true,"one_less_identical":false},{"discard":4,"needed":11053,"prefix":11053,"identical":true,"one_less_identical":false},{"discard":5,"needed":3469,"prefix":3469,"identical":true,"one_less_identical":false}]}},"same_decode":true},"2048":{"size":2048,"orders":{"LRCP":{"file_size":1572723,"header":155,"tail":2,"packets":[[0,0,0,155,235],[0,0,1,390,1],[0,0,2,391,114],[0,1,0,505,1],[0,1,1,506,1],[0,1,2,507,1],[0,2,0,508,1],[0,2,1,509,1],[0,2,2,510,1],[0,3,0,511,1],[0,3,1,512,1],[0,3,2,513,1],[0,4,0,514,1],[0,4,1,515,1],[0,4,2,516,1],[0,5,0,517,1],[0,5,1,518,1],[0,5,2,519,1],[1,0,0,520,466],[1,0,1,986,412],[1,0,2,1398,261],[1,1,0,1659,257],[1,1,1,1916,1],[1,1,2,1917,1],[1,2,0,1918,20],[1,2,1,1938,1],[1,2,2,1939,1],[1,3,0,1940,1],[1,3,1,1941,1],[1,3,2,1942,1],[1,4,0,1943,1],[1,4,1,1944,1],[1,4,2,1945,1],[1,5,0,1946,1],[1,5,1,1947,1],[1,5,2,1948,1],[2,0,0,1949,880],[2,0,1,2829,292],[2,0,2,3121,356],[2,1,0,3477,1256],[2,1,1,4733,155],[2,1,2,4888,171],[2,2,0,5059,2028],[2,2,1,7087,1],[2,2,2,7088,125],[2,3,0,7213,750],[2,3,1,7963,1],[2,3,2,7964,11],[2,4,0,7975,20],[2,4,1,7995,1],[2,4,2,7996,1],[2,5,0,7997,1],[2,5,1,7998,1],[2,5,2,7999,1],[3,0,0,8000,509],[3,0,1,8509,368],[3,0,2,8877,402],[3,1,0,9279,2150],[3,1,1,11429,530],[3,1,2,11959,508],[3,2,0,12467,5879],[3,2,1,18346,472],[3,2,2,18818,412],[3,3,0,19230,9283],[3,3,1,28513,99],[3,3,2,28612,234],[3,4,0,28846,2680],[3,4,1,31526,57],[3,4,2,31583,113],[3,5,0,31696,166],[3,5,1,31862,1],[3,5,2,31863,69],[4,0,0,31932,1050],[4,0,1,32982,920],[4,0,2,33902,982],[4,1,0,34884,2372],[4,1,1,37256,1468],[4,1,2,38724,1636],[4,2,0,40360,7012],[4,2,1,47372,3069],[4,2,2,50441,2783],[4,3,0,53224,18628],[4,3,1,71852,2904],[4,3,2,74756,2480],[4,4,0,77236,35556],[4,4,1,112792,954],[4,4,2,113746,842],[4,5,0,114588,12620],[4,5,1,127208,352],[4,5,2,127560,375],[5,0,0,127935,547],[5,0,1,128482,1111],[5,0,2,129593,514],[5,1,0,130107,2228],[5,1,1,132335,3137],[5,1,2,135472,2364],[5,2,0,137836,9925],[5,2,1,147761,8811],[5,2,2,156572,6346],[5,3,0,162918,33887],[5,3,1,196805,17495],[5,3,2,214300,12160],[5,4,0,226460,90493],[5,4,1,316953,21869],[5,4,2,338822,14204],[5,5,0,353026,144568],[5,5,1,497594,8047],[5,5,2,505641,6355],[6,0,0,511996,1077],[6,0,1,513073,565],[6,0,2,513638,1055],[6,1,0,514693,3126],[6,1,1,517819,2318],[6,1,2,520137,3018],[6,2,0,523155,11576],[6,2,1,534731,12035],[6,2,2,546766,11758],[6,3,0,558524,45731],[6,3,1,604255,34665],[6,3,2,638920,31180],[6,4,0,670100,142538],[6,4,1,812638,81306],[6,4,2,893944,65763],[6,5,0,959707,408258],[6,5,1,1367965,121033],[6,5,2,1488998,83723]],"layers":7,"resolutions":6,"levels":[{"discard":0,"needed":1572721,"prefix":1572721,"identical":true,"one_less_identical":false},{"discard":1,"needed":787145,"prefix":959707,"identical":true,"one_less_identical":false},{"discard":2,"needed":330742,"prefix":670100,"identical":true,"one_less_identical":false},{"discard":3,"needed":121228,"prefix":558524,"identical":true,"one_less_identical":false},{"discard":4,"needed":38971,"prefix":523155,"identical":true,"one_less_identical":false},{"discard":5,"needed":12272,"prefix":514693,"identical":true,"one_less_identical":false}]},"RLCP":{"file_size":1572723,"header":155,"tail":2,"packets":[[0,0,0,155,235],[0,0,1,390,1],[0,0,2,391,114],[1,0,0,505,466],[1,0,1,971,412],[1,0,2,1383,261],[2,0,0,1644,880],[2,0,1,2524,292],[2,0,2,2816,356],[3,0,0,3172,509],[3,0,1,3681,368],[3,0,2,4049,402],[4,0,0,4451,1050],[4,0,1,5501,920],[4,0,2,6421,982],[5,0,0,7403,547],[5,0,1,7950,1111],[5,0,2,9061,514],[6,0,0,9575,1077],[6,0,1,10652,565],[6,0,2,11217,1055],[0,1,0,12272,1],[0,1,1,12273,1],[0,1,2,12274,1],[1,1,0,12275,257],[1,1,1,12532,1],[1,1,2,12533,1],[2,1,0,12534,1256],[2,1,1,13790,155],[2,1,2,13945,171],[3,1,0,14116,2150],[3,1,1,16266,530],[3,1,2,16796,508],[4,1,0,17304,2372],[4,1,1,19676,1468],[4,1,2,21144,1636],[5,1,0,22780,2228],[5,1,1,25008,3137],[5,1,2,28145,2364],[6,1,0,30509,3126],[6,1,1,33635,2318],[6,1,2,35953,3018],[0,2,0,38971,1],[0,2,1,38972,1],[0,2,2,38973,1],[1,2,0,38974,20],[1,2,1,38994,1],[1,2,2,38995,1],[2,2,0,38996,2028],[2,2,1,41024,1],[2,2,2,41025,125],[3,2,0,41150,5879],[3,2,1,47029,472],[3,2,2,47501,412],[4,2,0,47913,7012],[4,2,1,54925,3069],[4,2,2,57994,2783],[5,2,0,60777,9925],[5,2,1,70702,8811],[5,2,2,79513,6346],[6,2,0,85859,11576],[6,2,1,97435,12035],[6,2,2,109470,11758],[0,3,0,121228,1],[0,3,1,121229,1],[0,3,2,121230,1],[1,3,0,121231,1],[1,3,1,121232,1],[1,3,2,121233,1],[2,3,0,121234,750],[2,3,1,121984,1],[2,3,2,121985,11],[3,3,0,121996,9283],[3,3,1,131279,99],[3,3,2,131378,234],[4,3,0,131612,18628],[4,3,1,150240,2904],[4,3,2,153144,2480],[5,3,0,155624,33887],[5,3,1,189511,17495],[5,3,2,207006,12160],[6,3,0,219166,45731],[6,3,1,264897,34665],[6,3,2,299562,31180],[0,4,0,330742,1],[0,4,1,330743,1],[0,4,2,330744,1],[1,4,0,330745,1],[1,4,1,330746,1],[1,4,2,330747,1],[2,4,0,330748,20],[2,4,1,330768,1],[2,4,2,330769,1],[3,4,0,330770,2680],[3,4,1,333450,57],[3,4,2,333507,113],[4,4,0,333620,35556],[4,4,1,369176,954],[4,4,2,370130,842],[5,4,0,370972,90493],[5,4,1,461465,21869],[5,4,2,483334,14204],[6,4,0,497538,142538],[6,4,1,640076,81306],[6,4,2,721382,65763],[0,5,0,787145,1],[0,5,1,787146,1],[0,5,2,787147,1],[1,5,0,787148,1],[1,5,1,787149,1],[1,5,2,787150,1],[2,5,0,787151,1],[2,5,1,787152,1],[2,5,2,787153,1],[3,5,0,787154,166],[3,5,1,787320,1],[3,5,2,787321,69],[4,5,0,787390,12620],[4,5,1,800010,352],[4,5,2,800362,375],[5,5,0,800737,144568],[5,5,1,945305,8047],[5,5,2,953352,6355],[6,5,0,959707,408258],[6,5,1,1367965,121033],[6,5,2,1488998,83723]],"layers":7,"resolutions":6,"levels":[{"discard":0,"needed":1572721,"prefix":1572721,"identical":true,"one_less_identical":false},{"discard":1,"needed":787145,"prefix":787145,"identical":true,"one_less_identical":false},{"discard":2,"needed":330742,"prefix":330742,"identical":true,"one_less_identical":false},{"discard":3,"needed":121228,"prefix":121228,"identical":true,"one_less_identical":false},{"discard":4,"needed":38971,"prefix":38971,"identical":true,"one_less_identical":false},{"discard":5,"needed":12272,"prefix":12272,"identical":true,"one_less_identical":false}]}},"same_decode":true}};
+const GEN = "2026-12-01";
+const COMP = ['Y', 'Cb', 'Cr', 'A'];
+const ORDERS = [
+  { key: 'LRCP', name: 'LRCP', color: 'var(--s1)', desc: 'layer → resolution → component · KDU uploads' },
+  { key: 'RLCP', name: 'RLCP', color: 'var(--s2)', desc: 'resolution → layer → component · Firestorm’s encoder' },
+];
+const SIZES = Object.keys(DATA).map(Number).sort((a, b) => a - b);
+const state = { size: 512, discard: 3, scale: 'linear' };
+try { Object.assign(state, JSON.parse(localStorage.getItem('j2cOrderState') || '{}')); } catch (e) {}
+if (!SIZES.includes(state.size)) state.size = 512;
+function save() { try { localStorage.setItem('j2cOrderState', JSON.stringify(state)); } catch (e) {} }
+document.getElementById('gen').textContent = GEN;
+
+const fmt = n => n.toLocaleString('en-US');
+const trim = v => v.replace(/\.0$/, '');
+const fmtB = n => n >= 1048576 ? trim((n / 1048576).toFixed(n >= 10485760 ? 0 : 1)) + ' MB' : n >= 1024 ? trim((n / 1024).toFixed(n >= 10240 ? 0 : 1)) + ' KB' : n + ' B';
+const pct = (a, b) => (100 * a / b).toFixed(a / b < 0.1 ? 1 : 0) + '%';
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+
+function seg(id, values, labels, key) {
+  const box = document.getElementById(id); box.innerHTML = '';
+  values.forEach((v, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = labels[i];
+    b.setAttribute('aria-pressed', String(state[key] === v));
+    b.onclick = () => { state[key] = v; save(); render(); };
+    box.appendChild(b);
+  });
+}
+
+function resSize(size, nres, r) { const s = size >> (nres - 1 - r); return `${s}×${s}`; }
+
+// Map a byte offset to x for the chosen scale.
+function makeScale(o, W) {
+  const N = o.file_size;
+  if (state.scale === 'linear') return b => W * b / N;
+  if (state.scale === 'log') { const lo = Math.log(100), hi = Math.log(N); return b => W * (Math.log(Math.max(b, 100)) - lo) / (hi - lo); }
+  // packet order: header = 1 unit, each packet 1 unit, tail = 0
+  const bp = [[0, 0], [o.header, 1]];
+  o.packets.forEach((p, i) => bp.push([p[3] + p[4], i + 2]));
+  const units = o.packets.length + 1;
+  bp.push([N, units]);
+  return b => {
+    let i = 1; while (i < bp.length - 1 && bp[i][0] < b) i++;
+    const [b0, u0] = bp[i - 1], [b1, u1] = bp[i];
+    const t = b1 > b0 ? (b - b0) / (b1 - b0) : 0;
+    return W * (u0 + t * (u1 - u0)) / units;
+  };
+}
+
+const tip = document.getElementById('tip');
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const card = tip.parentElement.getBoundingClientRect();
+  let x = ev.clientX - card.left + 14, y = ev.clientY - card.top + 14;
+  const w = tip.offsetWidth; if (x + w > card.width - 8) x = ev.clientX - card.left - w - 14;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+
+function renderPanels() {
+  const d = DATA[state.size], disc = state.discard;
+  const box = document.getElementById('panels'); box.innerHTML = '';
+  const W = 1000, LABW = 118, LANE = 16, GAP = 4, TOP = 30, BOT = 44;
+  for (const ord of ORDERS) {
+    const o = d.orders[ord.key], nres = o.resolutions, maxR = nres - 1 - disc;
+    const lv = o.levels[disc];
+    const needed = lv.needed, prefix = lv.prefix, waste = prefix - needed;
+    const panel = document.createElement('div'); panel.className = 'panel';
+    panel.innerHTML = `<div class="panel-head"><h3><i style="background:${ord.color}"></i>${ord.name}</h3><span class="desc">${ord.desc}</span></div>
+      <div class="stats">
+        <span>Needed packets + header <b>${fmt(needed)}</b> B</span>
+        <span>Shortest prefix for an identical decode <b>${fmt(prefix)}</b> B (${pct(prefix, o.file_size)} of file)</span>
+        <span>Downloaded but not needed <b>${fmt(waste)}</b> B</span>
+        <span>Identical decode ${lv.identical ? '<span class="ok">✓ verified</span>' : '<span class="bad">× failed</span>'}</span>
+      </div>`;
+    const strip = document.createElement('div'); strip.className = 'strip';
+    const H = TOP + nres * (LANE + GAP) - GAP + BOT;
+    const svg = el('svg', { viewBox: `0 0 ${LABW + W + 8} ${H}`, role: 'img', 'aria-label': `${ord.name} packet layout, discard ${disc}` });
+    const X = makeScale(o, W), x = b => LABW + X(b);
+    const laneY = r => TOP + r * (LANE + GAP);
+    // downloaded range band
+    el('rect', { x: LABW, y: TOP - 4, width: Math.max(0, x(prefix) - LABW), height: nres * (LANE + GAP) - GAP + 8, fill: 'var(--band)' }, svg);
+    // lane backgrounds + labels
+    for (let r = 0; r < nres; r++) {
+      el('rect', { x: LABW, y: laneY(r), width: W, height: LANE, fill: 'var(--surface-2)', rx: 2 }, svg);
+      const t = el('text', { x: LABW - 8, y: laneY(r) + LANE / 2 + 4, 'text-anchor': 'end', class: 'lane-label' + (r > maxR ? ' off' : '') }, svg);
+      t.textContent = `${resSize(state.size, nres, r)} · d${nres - 1 - r}`;
+    }
+    // section dividers: layer ends (LRCP) or resolution ends (RLCP)
+    const groupKey = ord.key === 'LRCP' ? 0 : 1, prefixName = ord.key === 'LRCP' ? 'L' : 'R';
+    const groups = {};
+    o.packets.forEach(p => { const g = p[groupKey]; const e = p[3] + p[4]; if (!(g in groups)) groups[g] = [p[3], e]; else { groups[g][0] = Math.min(groups[g][0], p[3]); groups[g][1] = Math.max(groups[g][1], e); } });
+    const gk = Object.keys(groups).map(Number).sort((a, b) => a - b);
+    let lastLabelX = -1e9;
+    gk.forEach(g => {
+      const [s, e] = groups[g], xs = x(s), xe = x(e);
+      if (g > 0) el('line', { x1: xs, x2: xs, y1: TOP - 8, y2: TOP + nres * (LANE + GAP) - GAP + 4, stroke: 'var(--axis)', 'stroke-width': 1, 'stroke-dasharray': '2 3' }, svg);
+      const cx = (xs + xe) / 2;
+      if (xe - xs > 14 && cx - lastLabelX > 22) { const t = el('text', { x: cx, y: TOP - 10, 'text-anchor': 'middle', class: 'div-label' }, svg); t.textContent = prefixName + g; lastLabelX = cx; }
+    });
+    // header block
+    el('rect', { x: LABW, y: TOP, width: Math.max(1.5, x(o.header) - LABW), height: nres * (LANE + GAP) - GAP, fill: 'var(--text-muted)', opacity: 0.55 }, svg);
+    // packets
+    o.packets.forEach(p => {
+      const [l, r, c, off, len] = p; if (len === 0) return;
+      const x0 = x(off), x1 = x(off + len);
+      let w = x1 - x0; if (w > 4) w -= 1; w = Math.max(w, 1.2);
+      el('rect', { x: x0, y: laneY(r) + 1, width: w, height: LANE - 2, rx: w > 6 ? 2 : 0,
+        fill: r <= maxR ? ord.color : 'var(--axis)', opacity: r <= maxR ? 1 : 0.6 }, svg);
+    });
+    // prefix marker
+    const yb = TOP + nres * (LANE + GAP) - GAP;
+    const xp = x(prefix);
+    el('line', { x1: xp, x2: xp, y1: TOP - 6, y2: yb + 8, stroke: 'var(--text-primary)', 'stroke-width': 2 }, svg);
+    const pl = el('text', { x: xp, y: yb + 21, 'text-anchor': xp > LABW + W * 0.8 ? 'end' : 'start', class: 'mark-label' }, svg);
+    pl.textContent = (xp > LABW + W * 0.8 ? '' : '← ') + `identical decode needs ${fmtB(prefix)}` + (xp > LABW + W * 0.8 ? ' →' : '');
+    if (pl.getAttribute('text-anchor') === 'start') pl.setAttribute('x', xp + 4); else pl.setAttribute('x', xp - 4);
+    // hover
+    const hit = el('rect', { x: LABW, y: TOP - 4, width: W, height: nres * (LANE + GAP), fill: 'transparent' }, svg);
+    hit.addEventListener('mousemove', ev => {
+      const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+      const m = pt.matrixTransform(svg.getScreenCTM().inverse());
+      const r = Math.max(0, Math.min(nres - 1, Math.floor((m.y - TOP + GAP / 2) / (LANE + GAP))));
+      if (m.x < x(o.header)) { showTip(`<div class="t-title">Main header + tile header</div><div class="t-date">bytes 0–${fmt(o.header - 1)} · always needed</div>`, ev); return; }
+      let best = null, bd = 1e9;
+      o.packets.forEach(p => { if (p[1] !== r || p[4] === 0) return; const a = x(p[3]), b = x(p[3] + p[4]); const dd = m.x < a ? a - m.x : m.x > b ? m.x - b : 0; if (dd < bd) { bd = dd; best = p; } });
+      if (!best || bd > 8) { hideTip(); return; }
+      const [l, rr, c, off, len] = best, need = rr <= maxR;
+      showTip(`<div class="t-title">Layer ${l} · ${resSize(state.size, nres, rr)} (resolution ${rr}) · ${COMP[c]}</div>
+        <div class="t-date">${need ? 'needed for discard ' + disc : 'not needed for discard ' + disc}</div>
+        <table class="tt"><tr><td>Bytes</td><td class="v">${fmt(off)}–${fmt(off + len - 1)}</td></tr>
+        <tr><td>Length</td><td class="v">${fmt(len)} B</td></tr>
+        <tr><td>Position in file</td><td class="v">${pct(off, o.file_size)}</td></tr></table>`, ev);
+    });
+    hit.addEventListener('mouseleave', hideTip);
+    // byte axis
+    if (state.scale !== 'order') {
+      const ticks = [];
+      if (state.scale === 'linear') {
+        const N = o.file_size, unit = N >= 4 * 1048576 ? 1048576 : 1024, raw = N / unit / 6, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+        const step = unit * [1, 2, 2.5, 5, 10].map(k => k * p10).find(s => s >= raw);
+        for (let b = 0; b <= N; b += step) ticks.push(b);
+      } else { for (let e = 2; Math.pow(10, e) <= o.file_size; e++) { ticks.push(Math.pow(10, e)); } }
+      ticks.forEach(b => { const t = el('text', { x: x(b), y: H - 2, 'text-anchor': 'middle', class: 'div-label' }, svg); t.textContent = fmtB(b); });
+    } else {
+      const t = el('text', { x: LABW, y: H - 2, class: 'div-label' }, svg); t.textContent = 'each packet drawn the same width, in file order';
+    }
+    strip.appendChild(svg); panel.appendChild(strip); box.appendChild(panel);
+  }
+  document.getElementById('stripSub').textContent = `${state.size}×${state.size} · discard ${disc} → decode at ${state.size >> disc}×${state.size >> disc}`;
+  document.getElementById('key').innerHTML =
+    `<span><i style="background:var(--s1)"></i>needed (LRCP)</span><span><i style="background:var(--s2)"></i>needed (RLCP)</span>
+     <span><i style="background:var(--axis);opacity:.6"></i>not needed</span><span><i style="background:var(--text-muted);opacity:.55"></i>headers</span>
+     <span><i style="background:var(--band);border:1px solid var(--border)"></i>downloaded range</span>
+     <span><i class="line" style="background:var(--text-primary)"></i>shortest identical-decode prefix</span>
+     <span>Lane labels: image size at that resolution · the discard level that decodes it</span>`;
+}
+
+function renderChart() {
+  const d = DATA[state.size], box = document.getElementById('chart');
+  box.querySelectorAll('svg').forEach(s => s.remove());
+  const W = 760, H = 300, L = 70, R = 150, T = 14, B = 40;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Bytes needed per discard level' });
+  const nres = d.orders.LRCP.resolutions, discs = [...Array(nres).keys()];
+  const series = [
+    { name: 'LRCP', color: 'var(--s1)', vals: discs.map(k => d.orders.LRCP.levels[k].prefix) },
+    { name: 'RLCP', color: 'var(--s2)', vals: discs.map(k => d.orders.RLCP.levels[k].prefix) },
+  ];
+  const all = series.flatMap(s => s.vals).filter(v => v != null);
+  const lo = Math.min(...all) / 1.4, hi = Math.max(...all) * 1.25;
+  const y = v => T + (H - T - B) * (1 - (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo)));
+  const xx = k => L + (W - L - R) * k / (nres - 1);
+  const ticks = [];
+  [1, 1024, 1048576].forEach(u => [1, 2, 5, 10, 20, 50, 100, 200, 500].forEach(m => { const v = m * u; if (v >= lo && v <= hi && !(u > 1 && m >= 1000)) ticks.push(v); }));
+  [...new Set(ticks)].forEach(v => {
+    el('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--grid)', 'stroke-width': 1 }, svg);
+    const t = el('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'div-label' }, svg); t.textContent = fmtB(v); });
+  discs.forEach(k => { const t = el('text', { x: xx(k), y: H - B + 18, 'text-anchor': 'middle', class: 'div-label' }, svg); t.textContent = `d${k}`;
+    const t2 = el('text', { x: xx(k), y: H - B + 31, 'text-anchor': 'middle', class: 'div-label' }, svg); t2.textContent = `${state.size >> k}px`; });
+  el('line', { x1: xx(state.discard), x2: xx(state.discard), y1: T, y2: H - B, stroke: 'var(--axis)', 'stroke-dasharray': '2 3' }, svg);
+  const labels = [];
+  series.forEach(s => {
+    const pts = discs.map(k => s.vals[k] == null ? null : [xx(k), y(s.vals[k])]).filter(Boolean);
+    el('path', { d: pts.map((p, i) => (i ? 'L' : 'M') + p[0] + ' ' + p[1]).join(''), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-dasharray': s.dash || '' }, svg);
+    pts.forEach(p => el('circle', { cx: p[0], cy: p[1], r: 4, fill: s.color, stroke: 'var(--surface-1)', 'stroke-width': 2 }, svg));
+    labels.push({ y: pts[pts.length - 1][1], s });
+  });
+  labels.sort((a, b) => a.y - b.y); for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
+  labels.forEach(lb => { const t = el('text', { x: W - R + 10, y: lb.y + 4, class: 'endlabel' }, svg); t.textContent = lb.s.name; });
+  // hover columns
+  const tip2 = document.getElementById('tip2');
+  discs.forEach(k => {
+    const r = el('rect', { x: xx(k) - (W - L - R) / (nres - 1) / 2, y: T, width: (W - L - R) / (nres - 1), height: H - T - B, fill: 'transparent' }, svg);
+    r.addEventListener('mousemove', ev => {
+      const rows = series.filter(s => s.vals[k] != null).sort((a, b) => b.vals[k] - a.vals[k])
+        .map(s => `<div class="row"><span><i style="background:${s.color}"></i>${s.name}</span><b>${fmt(s.vals[k])} B</b></div>`).join('');
+      tip2.innerHTML = `<div class="t-title">Discard ${k} · ${state.size >> k}×${state.size >> k}</div><div class="t-date">file ${fmt(d.orders.LRCP.file_size)} B</div>${rows}`;
+      tip2.style.display = 'block';
+      const bx = box.getBoundingClientRect(); let px = ev.clientX - bx.left + 14; if (px + 230 > bx.width) px = ev.clientX - bx.left - 244;
+      tip2.style.left = px + 'px'; tip2.style.top = (ev.clientY - bx.top + 10) + 'px';
+    });
+    r.addEventListener('mouseleave', () => tip2.style.display = 'none');
+    r.addEventListener('click', () => { state.discard = k; save(); render(); });
+  });
+  box.appendChild(svg);
+  document.getElementById('legend2').innerHTML = series.map(s => `<span style="display:inline-flex;align-items:center;gap:7px"><i style="background:${s.color};${s.dash ? 'height:0;border-top:2px dashed ' + s.color + ';background:none' : ''}"></i>${s.name}</span>`).join('');
+}
+
+function renderTable() {
+  const d = DATA[state.size], nres = d.orders.LRCP.resolutions, N = d.orders.LRCP.file_size;
+  let h = `<thead><tr><th class="l">Discard</th><th class="l">Decodes at</th><th>LRCP prefix</th><th>LRCP % of file</th><th>RLCP prefix</th><th>RLCP % of file</th><th>Identical decode</th></tr></thead><tbody>`;
+  for (let k = 0; k < nres; k++) {
+    const a = d.orders.LRCP.levels[k], b = d.orders.RLCP.levels[k];
+    const ok = a.identical && b.identical && !a.one_less_identical && !b.one_less_identical;
+    h += `<tr class="${k === state.discard ? 'sel' : ''}"><td class="l">${k}</td><td class="l">${state.size >> k}×${state.size >> k}</td><td>${fmt(a.prefix)}</td><td>${pct(a.prefix, N)}</td><td>${fmt(b.prefix)}</td><td>${pct(b.prefix, N)}</td><td>${ok ? '<span class="ok">✓ both</span>' : '<span class="bad">×</span>'}</td></tr>`;
+  }
+  h += `</tbody>`;
+  document.getElementById('tbl').innerHTML = h;
+}
+
+function render() {
+  const nres = DATA[state.size].orders.LRCP.resolutions;
+  if (state.discard > nres - 1) state.discard = nres - 1;
+  seg('sizeSeg', SIZES, SIZES.map(s => `${s}`), 'size');
+  seg('discSeg', [...Array(nres).keys()], [...Array(nres).keys()].map(String), 'discard');
+  seg('scaleSeg', ['linear', 'log', 'order'], ['Bytes', 'Bytes (log)', 'Packet order'], 'scale');
+  renderPanels(); renderChart(); renderTable();
+}
+render();
+</script>
+</body>
+</html>
