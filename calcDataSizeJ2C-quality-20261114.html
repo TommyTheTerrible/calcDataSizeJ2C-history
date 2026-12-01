@@ -249,12 +249,13 @@ const SERIES = [
 ];
 const DEC_LABEL = { opj254: 'OpenJPEG 2.5.4', patched: 'Patched OpenJPEG' };
 const DEFAULT_HIDDEN = [64, 128, 256];   // small sizes start hidden; click them in the legend to show
-const state = { hiddenVer: 2, discard: 1, dec: 'opj254', x: 'rev', split: 'kdu', need: 'on', hidden: new Set(DEFAULT_HIDDEN), hover: null };
+const state = { hiddenVer: 2, decVer: 2, discard: 1, dec: 'patched', x: 'rev', split: 'kdu', need: 'on', hidden: new Set(DEFAULT_HIDDEN), hover: null };
 try {
   const s = JSON.parse(localStorage.getItem('j2cPsnrState') || 'null');
   if (s) {
     Object.assign(state, s, { hidden: new Set(s.hidden || []), hover: null });
     if (s.hiddenVer !== 2) { state.hidden = new Set(DEFAULT_HIDDEN); state.hiddenVer = 2; }   // settings saved before this default
+    if (s.decVer !== 2) { state.dec = 'patched'; state.decVer = 2; }                           // patched decoder became the default
   }
 } catch (e) {}
 function save() { try { localStorage.setItem('j2cPsnrState', JSON.stringify({ ...state, hidden: [...state.hidden], hover: undefined })); } catch (e) {} }
