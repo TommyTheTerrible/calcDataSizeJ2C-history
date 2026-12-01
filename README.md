@@ -10,6 +10,10 @@ To view the history of quality output from the size estimations, go to this url:
 
 https://tommytheterrible.github.io/calcDataSizeJ2C-history/calcDataSizeJ2C-quality-20261114.html
 
+To view a comparison of LRCP and RLCP progress order packet locations, go to this url:
+
+https://tommytheterrible.github.io/calcDataSizeJ2C-history/calcDataSizeJ2C-packet-order.html
+
 The Proposed estimation code was submitted in the following PR:
 
 https://github.com/secondlife/viewer/pull/6703
